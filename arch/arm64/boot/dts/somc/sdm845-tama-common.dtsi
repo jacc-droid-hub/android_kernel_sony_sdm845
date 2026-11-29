@@ -611,7 +611,8 @@
 
 &pmi8998_wled {
 	qcom,fs-curr-ua = <20000>;
-	somc,init-br-ua = <10000>;
+	/* Same share of full scale as the XZ1C (800 of 24000 uA): a dim boot logo */
+	somc,init-br-ua = <670>;
 	somc-s1,br-power-save-ua = <800>;
 	somc,bl-scale-enabled;
 	somc,area_count_table_size = <0>;
