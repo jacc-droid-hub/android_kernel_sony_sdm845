@@ -20,6 +20,7 @@
  */
 
 #include <linux/delay.h>
+#include <linux/devfreq.h>
 #include <linux/gpio.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
@@ -30,12 +31,23 @@
 #include <linux/regulator/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_wakeirq.h>
+#include <linux/workqueue.h>
+
+#include "../../devfreq/governor.h"	/* update_devfreq() */
 
 #define FPC1145_RESET_US 3000
 #define FPC1145_RESET_RANGE1_US 10
 #define PWR_ON_STEP_SLEEP 100
 #define PWR_ON_STEP_RANGE1 900
 #define NUM_PARAMS_REG_ENABLE_SET 2
+
+/*
+ * The Q TrustZone no longer raises memory bandwidth for the fingerprint TA,
+ * so with the display off captures run at the lowest DDR/LLCC/L3 levels and
+ * take ~3x longer. Hold those at max for a moment after each sensor IRQ.
+ */
+#define FPC1145_BOOST_MS 1000
+#define FPC1145_MAX_BOOST 4
 
 static const char * const pctl_names[] = {
 	"fpc1145_reset_reset",
@@ -71,6 +83,15 @@ struct fpc1145_data {
 	bool vcc_spi;
 	bool vdd_io;
 	bool vdd_ana;
+
+	/* Memory boost on finger IRQ ("devfreq" phandles in the DT node) */
+	struct devfreq *boost_df[FPC1145_MAX_BOOST];
+	unsigned long boost_saved_min[FPC1145_MAX_BOOST];
+	int boost_count;	/* -1 until looked up, 0 if none */
+	bool boosted;
+	struct mutex boost_lock;
+	struct work_struct boost_work;
+	struct delayed_work unboost_work;
 };
 
 static irqreturn_t fpc1145_irq_handler(int irq, void *handle);
@@ -466,9 +487,92 @@ static const struct attribute_group attribute_group = {
 	.attrs = attributes,
 };
 
+static void fpc1145_boost_lookup(struct fpc1145_data *fpc1145)
+{
+	int i, n = 0;
+
+	for (i = 0; i < FPC1145_MAX_BOOST; i++) {
+		struct devfreq *df = devfreq_get_devfreq_by_phandle(
+				fpc1145->dev, i);
+
+		if (PTR_ERR(df) == -ENODEV)
+			break;
+		if (IS_ERR(df)) {
+			/* Not probed yet (-EPROBE_DEFER): try on the next IRQ */
+			n = -1;
+			break;
+		}
+		fpc1145->boost_df[n++] = df;
+	}
+	fpc1145->boost_count = n;
+	if (n > 0)
+		dev_info(fpc1145->dev, "memory boost on %d devfreq devices\n", n);
+}
+
+static void fpc1145_set_floor(struct devfreq *df, unsigned long freq)
+{
+	mutex_lock(&df->lock);
+	df->min_freq = freq;
+	update_devfreq(df);
+	mutex_unlock(&df->lock);
+}
+
+static void fpc1145_boost_work(struct work_struct *work)
+{
+	struct fpc1145_data *fpc1145 = container_of(work,
+			struct fpc1145_data, boost_work);
+	int i;
+
+	mutex_lock(&fpc1145->boost_lock);
+	if (fpc1145->boost_count < 0)
+		fpc1145_boost_lookup(fpc1145);
+	if (!fpc1145->boosted && fpc1145->boost_count > 0) {
+		for (i = 0; i < fpc1145->boost_count; i++) {
+			struct devfreq *df = fpc1145->boost_df[i];
+
+			fpc1145->boost_saved_min[i] = df->min_freq;
+			fpc1145_set_floor(df, df->max_freq);
+		}
+		fpc1145->boosted = true;
+	}
+	mutex_unlock(&fpc1145->boost_lock);
+}
+
+static void fpc1145_unboost_work(struct work_struct *work)
+{
+	struct fpc1145_data *fpc1145 = container_of(to_delayed_work(work),
+			struct fpc1145_data, unboost_work);
+	int i;
+
+	mutex_lock(&fpc1145->boost_lock);
+	if (fpc1145->boosted) {
+		for (i = 0; i < fpc1145->boost_count; i++) {
+			struct devfreq *df = fpc1145->boost_df[i];
+
+			/* Leave it alone if someone changed the floor meanwhile */
+			if (df->min_freq == df->max_freq)
+				fpc1145_set_floor(df,
+						fpc1145->boost_saved_min[i]);
+		}
+		fpc1145->boosted = false;
+	}
+	mutex_unlock(&fpc1145->boost_lock);
+}
+
+static void fpc1145_boost(struct fpc1145_data *fpc1145)
+{
+	if (!fpc1145->boost_count)
+		return;
+	queue_work(system_highpri_wq, &fpc1145->boost_work);
+	mod_delayed_work(system_wq, &fpc1145->unboost_work,
+			msecs_to_jiffies(FPC1145_BOOST_MS));
+}
+
 static irqreturn_t fpc1145_irq_handler(int irq, void *handle)
 {
 	struct fpc1145_data *fpc1145 = handle;
+
+	fpc1145_boost(fpc1145);
 
 	if (atomic_read(&fpc1145->wakeup_enabled)) {
 		pm_stay_awake(fpc1145->dev);
@@ -574,6 +678,12 @@ static int fpc1145_probe(struct platform_device *pdev)
 	if (rc)
 		goto exit;
 
+	fpc1145->boost_count = of_count_phandle_with_args(np, "devfreq", NULL) > 0
+			? -1 : 0;
+	mutex_init(&fpc1145->boost_lock);
+	INIT_WORK(&fpc1145->boost_work, fpc1145_boost_work);
+	INIT_DELAYED_WORK(&fpc1145->unboost_work, fpc1145_unboost_work);
+
 	irqf = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
 	mutex_init(&fpc1145->lock);
 	rc = devm_request_threaded_irq(dev, gpio_to_irq(fpc1145->irq_gpio),
@@ -609,6 +719,9 @@ static int fpc1145_remove(struct platform_device *pdev)
 	if (fpc1145->pm_wakeup)
 		disable_irq_wake(gpio_to_irq(fpc1145->irq_gpio));
 	device_init_wakeup(fpc1145->dev, false);
+	cancel_work_sync(&fpc1145->boost_work);
+	cancel_delayed_work_sync(&fpc1145->unboost_work);
+	fpc1145_unboost_work(&fpc1145->unboost_work.work);
 	sysfs_remove_group(&pdev->dev.kobj, &attribute_group);
 	mutex_destroy(&fpc1145->lock);
 	if (fpc1145->vdd_io)

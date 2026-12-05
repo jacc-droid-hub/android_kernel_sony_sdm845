@@ -361,6 +361,9 @@
 		pinctrl-0 = <&sdm_gpio_40>;
 		pinctrl-1 = <&sdm_gpio_40_output_high>;
 		pinctrl-2 = <&sdm_gpio_121>;
+
+		/* Held at max briefly after each sensor IRQ (see the driver) */
+		devfreq = <&cpubw &llccbw &l3_cpu0 &l3_cpu4>;
 	};
 
 	sony_camera_module_0: sony,camera_modules@0 {
