@@ -3289,3 +3289,15 @@
 	cd-gpios = <&tlmm 126 GPIO_ACTIVE_HIGH>;
 	uim2-gpios = <&tlmm 129 GPIO_ACTIVE_HIGH>;
 };
+
+/* Sony's e-label, read by init for the exact variant (ro.sony.variant) */
+&android_q_fstab {
+	lta-label {
+		compatible = "android,lta-label";
+		dev = "/dev/block/platform/soc/1d84000.ufshc/by-name/LTALabel";
+		type = "ext4";
+		mnt_flags = "ro,barrier=1";
+		fsmgr_flags = "nofail";
+		status = "ok";
+	};
+};
