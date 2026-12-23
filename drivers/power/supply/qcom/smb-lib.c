@@ -1024,6 +1024,7 @@ static int smblib_get_pulse_cnt(struct smb_charger *chg, int *count)
 #define USBIN_150MA	150000
 #define USBIN_500MA	500000
 #define USBIN_900MA	900000
+#define USB_SLOW_ICL_UA	475000
 #if defined(CONFIG_SOMC_CHARGER_EXTENSION)
 #define USBIN_50MA	50000
 #define USBIN_75MA	75000
@@ -1512,6 +1513,9 @@ static int smblib_hvdcp_enable_vote_callback(struct votable *votable,
 	if (!hvdcp_enable)
 		val = HVDCP_EN_BIT;
 #if defined(CONFIG_SOMC_CHARGER_EXTENSION)
+	/* slow charging stays at 5 V */
+	if (chg->usb_charge_mode == USB_CHARGE_SLOW)
+		val = HVDCP_EN_BIT;
 	if (chg->somc_hvdcp_disable_by_dt)
 		val = 0;
 #endif
@@ -3876,6 +3880,11 @@ static int smblib_handle_usb_current(struct smb_charger *chg,
 	if (usb_current == -ETIMEDOUT)
 		return 0;
 
+	chg->usb_psy_current_ua = usb_current;
+	if (chg->usb_charge_mode == USB_CHARGE_FAST &&
+						usb_current == USBIN_500MA)
+		usb_current = USBIN_900MA;
+
 	switch (usb_current) {
 	case USBIN_100MA:
 	case USBIN_150MA:
@@ -3896,6 +3905,58 @@ static int smblib_handle_usb_current(struct smb_charger *chg,
 
 	return rc;
 }
+
+#if defined(CONFIG_SOMC_CHARGER_EXTENSION)
+int smblib_somc_set_usb_charge_mode(struct smb_charger *chg, int mode)
+{
+	static DEFINE_MUTEX(mode_lock);
+	const struct apsd_result *apsd;
+	bool slow = mode == USB_CHARGE_SLOW;
+	bool was_slow;
+	int rc = 0;
+
+	if (mode < 0 || mode >= USB_CHARGE_MODE_MAX)
+		return -EINVAL;
+
+	mutex_lock(&mode_lock);
+	if (mode == chg->usb_charge_mode)
+		goto unlock;
+
+	was_slow = chg->usb_charge_mode == USB_CHARGE_SLOW;
+	chg->usb_charge_mode = mode;
+
+	/* The lowest vote wins, so this holds for every kind of source */
+	vote(chg->usb_icl_votable, SLOW_CHARGE_VOTER, slow, USB_SLOW_ICL_UA);
+
+	/* A computer port that already offered 500 mA: ask again */
+	if (!chg->pd_active && chg->usb_psy_current_ua == USBIN_500MA &&
+			get_client_vote(chg->usb_icl_votable,
+						USB_PSY_VOTER) > 0)
+		smblib_handle_usb_current(chg, USBIN_500MA);
+
+	if (slow == was_slow || chg->somc_hvdcp_disable_by_dt)
+		goto unlock;
+
+	/* Don't let a Quick Charge source raise the voltage */
+	rc = smblib_masked_write(chg, USBIN_OPTIONS_1_CFG_REG,
+			HVDCP_AUTH_ALG_EN_CFG_BIT,
+			!slow && get_effective_result(chg->hvdcp_enable_votable)
+				? HVDCP_AUTH_ALG_EN_CFG_BIT : 0);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't set hvdcp auth rc=%d\n", rc);
+		goto unlock;
+	}
+
+	/* One that is connected now has to negotiate again */
+	apsd = smblib_get_apsd_result(chg);
+	if (!chg->pd_active && (apsd->pst == POWER_SUPPLY_TYPE_USB_HVDCP ||
+			apsd->pst == POWER_SUPPLY_TYPE_USB_HVDCP_3))
+		smblib_rerun_apsd(chg);
+unlock:
+	mutex_unlock(&mode_lock);
+	return rc;
+}
+#endif
 
 int smblib_set_prop_sdp_current_max(struct smb_charger *chg,
 				    const union power_supply_propval *val)

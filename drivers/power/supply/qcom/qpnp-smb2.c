@@ -3178,6 +3178,7 @@ enum smb2_somc_sysfs {
 	ATTR_VBUS_REG_EN,
 	ATTR_BATTERY_CHARGER_STATUS,
 	ATTR_JEITA_DEBUG_LOG_INTERVAL,
+	ATTR_USB_CHARGE_MODE,
 };
 
 static ssize_t smb2_somc_param_show(struct device *dev,
@@ -3260,6 +3261,8 @@ static struct device_attribute smb2_somc_attrs[] = {
 	__ATTR(vbus_reg_en,	0444, smb2_somc_param_show, NULL),
 	__ATTR(battery_charger_status, S_IRUGO, smb2_somc_param_show, NULL),
 	__ATTR(jeita_debug_log_interval, S_IRUGO|S_IWUSR,
+				smb2_somc_param_show, smb2_somc_param_store),
+	__ATTR(usb_charge_mode, S_IRUGO|S_IWUSR,
 				smb2_somc_param_show, smb2_somc_param_store),
 };
 
@@ -3669,6 +3672,9 @@ static ssize_t smb2_somc_param_show(struct device *dev,
 		size = scnprintf(buf, PAGE_SIZE, "%d\n",
 						chg->jeita_debug_log_interval);
 		break;
+	case ATTR_USB_CHARGE_MODE:
+		size = scnprintf(buf, PAGE_SIZE, "%d\n", chg->usb_charge_mode);
+		break;
 	default:
 		size = 0;
 		break;
@@ -3683,7 +3689,7 @@ static ssize_t smb2_somc_param_store(struct device *dev,
 	struct smb2 *chip = dev_get_drvdata(dev);
 	struct smb_charger *chg = &chip->chg;
 	const ptrdiff_t off = attr - smb2_somc_attrs;
-	int ret;
+	int ret, mode;
 
 	switch (off) {
 	case ATTR_ENABLE_SHUTDOWN_AT_LOW_BATTERY:
@@ -3740,6 +3746,14 @@ static ssize_t smb2_somc_param_store(struct device *dev,
 		break;
 	case ATTR_JEITA_DEBUG_LOG_INTERVAL:
 		ret = kstrtoint(buf, 10, &chg->jeita_debug_log_interval);
+		if (ret < 0)
+			return ret;
+		break;
+	case ATTR_USB_CHARGE_MODE:
+		ret = kstrtoint(buf, 10, &mode);
+		if (ret < 0)
+			return ret;
+		ret = smblib_somc_set_usb_charge_mode(chg, mode);
 		if (ret < 0)
 			return ret;
 		break;
