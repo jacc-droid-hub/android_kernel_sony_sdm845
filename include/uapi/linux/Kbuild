@@ -499,6 +499,7 @@ header-y += wait.h
 header-y += wanrouter.h
 header-y += watchdog.h
 header-y += wimax.h
+header-y += wireguard.h
 header-y += wireless.h
 header-y += x25.h
 header-y += xattr.h
