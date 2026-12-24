@@ -544,6 +544,18 @@ void schedtune_enqueue_task(struct task_struct *p, int cpu)
 	raw_spin_unlock_irqrestore(&bg->lock, irq_flags);
 }
 
+/*
+ * Is this task counted in its boost group on its CPU? RT tasks are counted only
+ * while boosted, and for a while after they went to sleep. The rq lock is held.
+ */
+static bool schedtune_task_counted(struct task_struct *p)
+{
+	if (p->sched_class == &rt_sched_class)
+		return p->rt.schedtune_enqueued;
+
+	return p->on_rq && p->sched_class == &fair_sched_class;
+}
+
 int schedtune_can_attach(struct cgroup_taskset *tset)
 {
 	struct task_struct *task;
@@ -569,7 +581,7 @@ int schedtune_can_attach(struct cgroup_taskset *tset)
 		 */
 		rq = lock_rq_of(task, &irq_flags);
 
-		if (!task->on_rq) {
+		if (!schedtune_task_counted(task)) {
 			unlock_rq_of(rq, task, &irq_flags);
 			continue;
 		}
@@ -730,7 +742,8 @@ void schedtune_exit_task(struct task_struct *tsk)
 	cpu = cpu_of(rq);
 	st = task_schedtune(tsk);
 	idx = st->idx;
-	schedtune_tasks_update(tsk, cpu, idx, DEQUEUE_TASK);
+	if (schedtune_task_counted(tsk))
+		schedtune_tasks_update(tsk, cpu, idx, DEQUEUE_TASK);
 
 	rcu_read_unlock();
 	unlock_rq_of(rq, tsk, &irq_flags);
