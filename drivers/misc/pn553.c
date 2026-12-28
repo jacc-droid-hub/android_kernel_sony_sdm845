@@ -67,6 +67,7 @@
 #include <linux/sched/signal.h>
 #endif
 #include <linux/workqueue.h>
+#include <linux/nfc_carillon.h>
 
 #include <linux/timer.h>
 #include "pn553.h"
@@ -1229,6 +1230,10 @@ static int pn544_probe(struct i2c_client *client,
     int ret;
     struct pn544_i2c_platform_data *platform_data;
     //struct pn544_dev *pn544_dev;
+
+    /* Japanese phones have another chip on the same pins */
+    if (nfc_carillon_present(client->adapter))
+        return -ENODEV;
 
 #if !DRAGON_NFC
     platform_data = client->dev.platform_data;

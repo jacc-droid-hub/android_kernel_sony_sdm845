@@ -1,0 +1,30 @@
+/* arch/arm64/boot/dts/somc/somc-tama-japan.dtsi
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
+
+/*
+ * What the Japanese carrier phones have in place of the global ones' parts. The
+ * bootloader sees the same board on both, so the global trees include this too:
+ *  - Sony's CXD224x NFC chip with a BD7602 power chip. The NFC drivers check
+ *    which chip is there.
+ *  - a TV tuner. It isn't supported, but its power switch must be off. The pin
+ *    isn't connected on the global phones.
+ */
+#include "somc-tama-nfc_carillon.dtsi"
+
+/* GPIO_16: DTV_ACTIVE */
+&pm8998_gpio_16 {
+	/delete-property/ bias-high-impedance;
+	output-low;
+	drive-push-pull;
+	qcom,drive-strength = <3>;
+	power-source = <0>;
+};

@@ -1,0 +1,10 @@
+comment "Sony Carillon NFC driver"
+
+config NFC_CARILLON
+	bool "Sony CXD224x FeliCa/NFC chip and BD7602 power chip"
+	depends on I2C
+	default n
+	help
+	  The NFC chip of the Japanese Xperia phones. Can be enabled together
+	  with NFC_PN553_DEVICES: the drivers check at boot which chip the
+	  phone has.

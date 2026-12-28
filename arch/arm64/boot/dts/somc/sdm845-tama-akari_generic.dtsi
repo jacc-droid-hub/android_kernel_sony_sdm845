@@ -16,3 +16,4 @@
 };
 
 #include "somc-tama-nfc_pn553.dtsi"
+#include "somc-tama-japan.dtsi"

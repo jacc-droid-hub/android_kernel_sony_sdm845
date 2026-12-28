@@ -24,8 +24,25 @@
 		sony,nfc_wake = <&tlmm 62 0>;
 
 		pinctrl-names = "felica_active","felica_suspend";
-		pinctrl-0 = <&sdm_gpio_63>;
-		pinctrl-1 = <&sdm_gpio_63>;
+		pinctrl-0 = <&felica_int_default>;
+		pinctrl-1 = <&felica_int_default>;
+	};
+};
+
+&tlmm {
+	/* GPIO_63, also the NXP chip's interrupt: only set up once the CXD224x is found */
+	felica_int_default: felica_int_default {
+		mux {
+			pins = "gpio63";
+			function = "gpio";
+		};
+
+		config {
+			pins = "gpio63";
+			drive-strength = <2>;
+			bias-pull-up;
+			input-enable;
+		};
 	};
 };
 
