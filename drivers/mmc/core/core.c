@@ -4536,6 +4536,8 @@ void mmc_rescan(struct work_struct *work)
 		return;
 	host->rescan_entered = 1;
 
+	mmc_gpio_update_uim2(host);
+
 	if (host->trigger_card_event && host->ops->card_event) {
 		mmc_claim_host(host);
 		host->ops->card_event(host);
@@ -4622,6 +4624,7 @@ void mmc_stop_host(struct mmc_host *host)
 
 	host->rescan_disable = 1;
 	cancel_delayed_work_sync(&host->detect);
+	mmc_gpio_disable_uim2(host);
 
 	/* clear pm flags now and let card drivers set them as needed */
 	host->pm_flags = 0;

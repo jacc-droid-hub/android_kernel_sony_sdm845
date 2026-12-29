@@ -26,6 +26,7 @@ struct mmc_gpio {
 	struct gpio_desc *cd_gpio;
 	bool override_ro_active_level;
 	bool override_cd_active_level;
+	int uim2_gpio;	/* Sony: SIM2 detect enable */
 	irqreturn_t (*cd_gpio_isr)(int irq, void *dev_id);
 	char *ro_label;
 	char cd_label[0];
@@ -39,6 +40,10 @@ static irqreturn_t mmc_gpio_cd_irqt(int irq, void *dev_id)
 
 	pr_debug("%s: cd gpio irq, gpio state %d (CARD_%s)\n",
 		mmc_hostname(host), present, present?"INSERT":"REMOVAL");
+
+	/* The rescan raises it again once the tray is in */
+	if (mmc_gpio_get_cd(host) <= 0)
+		mmc_gpio_disable_uim2(host);
 
 	host->trigger_card_event = true;
 	mmc_detect_change(host, msecs_to_jiffies(200));
@@ -56,6 +61,7 @@ int mmc_gpio_alloc(struct mmc_host *host)
 		ctx->ro_label = ctx->cd_label + len;
 		snprintf(ctx->cd_label, len, "%s cd", dev_name(host->parent));
 		snprintf(ctx->ro_label, len, "%s ro", dev_name(host->parent));
+		ctx->uim2_gpio = -EINVAL;
 		host->slot.handler_priv = ctx;
 		host->slot.cd_irq = -EINVAL;
 	}
@@ -131,6 +137,38 @@ int mmc_gpio_request_ro(struct mmc_host *host, unsigned int gpio)
 	return 0;
 }
 EXPORT_SYMBOL(mmc_gpio_request_ro);
+
+/*
+ * Sony's hybrid SIM2/microSD tray: the modem only looks for a SIM2 while the
+ * detect enable line is high. Keep it high while the tray is in, with or
+ * without an SD card, and low while the tray is out so SIM2 goes away with it.
+ */
+void mmc_gpio_update_uim2(struct mmc_host *host)
+{
+	struct mmc_gpio *ctx = host->slot.handler_priv;
+
+	if (ctx && gpio_is_valid(ctx->uim2_gpio))
+		gpio_set_value_cansleep(ctx->uim2_gpio,
+					mmc_gpio_get_cd(host) > 0);
+}
+
+void mmc_gpio_disable_uim2(struct mmc_host *host)
+{
+	struct mmc_gpio *ctx = host->slot.handler_priv;
+
+	if (ctx && gpio_is_valid(ctx->uim2_gpio))
+		gpio_set_value_cansleep(ctx->uim2_gpio, 0);
+}
+
+void mmc_gpio_init_uim2(struct mmc_host *host, int gpio)
+{
+	struct mmc_gpio *ctx = host->slot.handler_priv;
+
+	if (ctx)
+		ctx->uim2_gpio = gpio;
+	mmc_gpio_disable_uim2(host);
+}
+EXPORT_SYMBOL(mmc_gpio_init_uim2);
 
 void mmc_gpiod_request_cd_irq(struct mmc_host *host)
 {
