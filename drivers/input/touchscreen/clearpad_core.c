@@ -7549,10 +7549,17 @@ static void clearpad_cb_unblank_handler(struct clearpad_t *this)
 	this->wakeup.unblank_done = true;
 	if (!this->post_probe.done) {
 		HWLOGI(this, "ignore UNBLANK event before post probe\n");
-		if (this->post_probe.start) {
-			HWLOGI(this, "schedule post probe work for fail-safe\n");
-			schedule_delayed_work(&this->post_probe.work, 0);
+		/*
+		 * Nobody asked for the post probe yet (recovery, which can't write
+		 * post_probe_start under SELinux): the display is on now, so start it
+		 * here rather than leave the touchscreen dead.
+		 */
+		if (!this->post_probe.start) {
+			HWLOGI(this, "post probe not requested, starting it on unblank\n");
+			this->post_probe.start = true;
 		}
+		HWLOGI(this, "schedule post probe work for fail-safe\n");
+		schedule_delayed_work(&this->post_probe.work, 0);
 		goto err_in_post_probe_done;
 	}
 
